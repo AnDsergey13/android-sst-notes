@@ -1,5 +1,5 @@
 """
-AndroidSSTnotes v0.1.2 — STT-блокнот для Android.
+AndroidSSTnotes v0.1.3 — STT-блокнот для Android.
 Непрерывный режим, оффлайн, без рекламы.
 """
 
@@ -53,6 +53,7 @@ if platform == 'android':
     Intent            = autoclass('android.content.Intent')
     Context           = autoclass('android.content.Context')
     AudioManager      = autoclass('android.media.AudioManager')
+    Bundle            = autoclass('android.os.Bundle')
 else:
     def run_on_ui_thread(fn):
         return fn
@@ -132,7 +133,7 @@ class AndroidSSTnotesApp(App):
         self.original_music_volume = -1
         self.current_lang = 'ru-RU'
         self.punctuation_enabled = False
-        self.offline_enabled = True       # FIX v0.1.2: переключаемый офлайн
+        self.offline_enabled = True       # переключаемый офлайн
         self._root = None
 
     # ── UI ─────────────────────────────────────────────
@@ -287,7 +288,7 @@ class AndroidSSTnotesApp(App):
         punct_row.add_widget(punct_switch)
         drawer.add_widget(punct_row)
 
-        # ── FIX v0.1.2: Офлайн-режим (переключаемый) ──
+        # ── Офлайн-режим (переключаемый) ──
         offline_row = BoxLayout(
             size_hint_y=None, height=dp(44), spacing=dp(8))
         offline_row.add_widget(Label(
@@ -301,7 +302,7 @@ class AndroidSSTnotesApp(App):
         offline_row.add_widget(offline_switch)
         drawer.add_widget(offline_row)
 
-        # ── FIX v0.1.2: подсказка по офлайн + цензуре ──
+        # ── подсказка по офлайн + цензуре ──
         drawer.add_widget(Label(
             text=(
                 'Если мат цензурируется даже\n'
@@ -363,7 +364,7 @@ class AndroidSSTnotesApp(App):
             Clock.schedule_once(
                 lambda dt: self.set_status('Готов'), 0)
         except Exception as e:
-            # FIX v0.1.2: материализуем строку ДО лямбды,
+            # материализуем строку ДО лямбды,
             # потому что Python 3 удаляет 'e' при выходе
             # из except-блока (PEP 3110).
             msg = f'Ошибка инициализации: {e}'
@@ -372,48 +373,49 @@ class AndroidSSTnotesApp(App):
 
     def _make_intent(self):
         intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-        intent.putExtra(
+        extras = Bundle()
+
+        # Строки — putString однозначен
+        extras.putString(
             RecognizerIntent.EXTRA_LANGUAGE_MODEL,
             RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        intent.putExtra(
+        extras.putString(
             RecognizerIntent.EXTRA_LANGUAGE,
             self.current_lang)
-        intent.putExtra(
+
+        # Булевы — putBoolean однозначен
+        extras.putBoolean(
             RecognizerIntent.EXTRA_PARTIAL_RESULTS, True)
-        intent.putExtra(
-            RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-
-        # FIX v0.1.2: офлайн — переключаемый из настроек.
-        # Офлайн-модель на Samsung может цензурировать мат
-        # независимо от системных настроек.
-        if self.offline_enabled:
-            intent.putExtra(
-                'android.speech.extra.PREFER_OFFLINE', True)
-
-        # Режим диктовки — на ряде устройств отключает
-        # цензуру и увеличивает длительность сессии
-        intent.putExtra(
+        extras.putBoolean(
             'android.speech.extra.DICTATION_MODE', True)
 
-        # Пунктуация (Android 13+ / API 33+)
+        if self.offline_enabled:
+            extras.putBoolean(
+                'android.speech.extra.PREFER_OFFLINE', True)
+
+        # Целые — putInt однозначен (в отличие от putExtra!)
+        extras.putInt(
+            RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+
         if self.punctuation_enabled:
-            intent.putExtra(
+            extras.putInt(
                 'android.speech.extra.ENABLE_FORMATTING', 1)
 
-        # Увеличенные тайм-ауты тишины (мс)
-        intent.putExtra(
+        # Тайм-ауты тишины (мс)
+        extras.putInt(
             'android.speech.extras'
             '.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS',
             60000)
-        intent.putExtra(
+        extras.putInt(
             'android.speech.extras'
             '.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS',
             5000)
-        intent.putExtra(
+        extras.putInt(
             'android.speech.extras'
             '.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS',
             4000)
 
+        intent.putExtras(extras)
         return intent
 
     # ── Мьют / анмьют звуков SpeechRecognizer ─────────
@@ -450,7 +452,7 @@ class AndroidSSTnotesApp(App):
         try:
             self.recognizer.startListening(self._make_intent())
         except Exception as e:
-            # FIX v0.1.2: материализуем строку ДО лямбды
+            # материализуем строку ДО лямбды
             msg = f'Ошибка STT: {e}'
             Clock.schedule_once(
                 lambda dt: self.set_status(msg), 0)
