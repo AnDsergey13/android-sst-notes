@@ -1,5 +1,5 @@
 """
-AndroidSSTnotes v0.1.3 — STT-блокнот для Android.
+AndroidSSTnotes v0.1.4 — STT-блокнот для Android.
 Непрерывный режим, оффлайн, без рекламы.
 """
 
@@ -207,9 +207,13 @@ class AndroidSSTnotesApp(App):
 
         # ── Инициализация STT ──
         if platform == 'android':
-            request_permissions([Permission.RECORD_AUDIO])
-            Clock.schedule_once(lambda dt: self.init_recognizer(), 1.0)
-
+            def perm_callback(permissions, grants):
+                if all(grants):
+                    Clock.schedule_once(lambda dt: self.init_recognizer(), 0)
+                else:
+                    self.set_status('Нет доступа к микрофону!')
+            
+            request_permissions([Permission.RECORD_AUDIO], perm_callback)
         return root
 
     # ── Перехват Kivy-settings (F1) ───────────────────
@@ -375,7 +379,7 @@ class AndroidSSTnotesApp(App):
         intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         extras = Bundle()
 
-        # Строки — putString однозначен
+        # Строки
         extras.putString(
             RecognizerIntent.EXTRA_LANGUAGE_MODEL,
             RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -383,17 +387,15 @@ class AndroidSSTnotesApp(App):
             RecognizerIntent.EXTRA_LANGUAGE,
             self.current_lang)
 
-        # Булевы — putBoolean однозначен
+        # Булевы
         extras.putBoolean(
             RecognizerIntent.EXTRA_PARTIAL_RESULTS, True)
-        extras.putBoolean(
-            'android.speech.extra.DICTATION_MODE', True)
 
         if self.offline_enabled:
             extras.putBoolean(
                 'android.speech.extra.PREFER_OFFLINE', True)
 
-        # Целые — putInt однозначен (в отличие от putExtra!)
+        # Целые — putInt явно указывает тип!
         extras.putInt(
             RecognizerIntent.EXTRA_MAX_RESULTS, 1)
 
@@ -401,18 +403,15 @@ class AndroidSSTnotesApp(App):
             extras.putInt(
                 'android.speech.extra.ENABLE_FORMATTING', 1)
 
-        # Тайм-ауты тишины (мс)
+        # Тайм-ауты тишины (мс) — putInt обязательно, числа > 32767!
         extras.putInt(
-            'android.speech.extras'
-            '.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS',
+            'android.speech.extras.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS',
             60000)
         extras.putInt(
-            'android.speech.extras'
-            '.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS',
+            'android.speech.extras.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS',
             5000)
         extras.putInt(
-            'android.speech.extras'
-            '.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS',
+            'android.speech.extras.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS',
             4000)
 
         intent.putExtras(extras)
@@ -495,33 +494,29 @@ class AndroidSSTnotesApp(App):
 
     # ── Обработчики из STTListener ────────────────────
     def handle_results(self, text):
+        print(f"[DEBUG+++++++++++++] text='{text}', cursor={self.text_area.cursor}, sel_from={self.text_area.selection_from}")
         if text:
-            idx = self.text_area.cursor_index()
-            cur = self.text_area.text
-            before = cur[:idx]
-            after  = cur[idx:]
-
+            py_text = text.strip()
             sep = ''
-            if before and before[-1] not in (' ', '\n', '\t'):
-                sep = ' '
 
-            self.text_area.text = before + sep + text + after
+            # Надёжный способ получить позицию курсора в Kivy
+            try:
+                idx = self.text_area.selection_from
+                if idx is None:
+                    idx = len(self.text_area.text)
+                if idx > 0 and idx <= len(self.text_area.text):
+                    prev_char = self.text_area.text[idx - 1]
+                    if prev_char not in (' ', '\n', '\t'):
+                        sep = ' '
+            except Exception:
+                # Fallback: просто добавляем пробел
+                sep = ' ' if self.text_area.text else ''
 
-            new_idx = idx + len(sep) + len(text)
-            Clock.schedule_once(
-                lambda dt: self._move_cursor(new_idx), 0.05)
+            self.text_area.insert_text(sep + py_text)
 
         self.partial_lbl.text = ''
         if self.is_listening:
-            Clock.schedule_once(
-                lambda dt: self._start_sr(), 0.1)
-
-    def _move_cursor(self, index):
-        try:
-            self.text_area.cursor = \
-                self.text_area.get_cursor_from_index(index)
-        except Exception:
-            pass
+            Clock.schedule_once(lambda dt: self._start_sr(), 0.1)
 
     def handle_partial(self, text):
         self.partial_lbl.text = f'... {text}' if text else ''
