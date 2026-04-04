@@ -60,7 +60,7 @@ else:
 
 
 # ═══════════════════════════════════════════════════════
-#  RecognitionListener  (Java-интерфейс → Python)
+#  RecognitionListener  (Java → Python)
 # ═══════════════════════════════════════════════════════
 if platform == 'android':
 
@@ -74,12 +74,13 @@ if platform == 'android':
 
         @java_method('(Landroid/os/Bundle;)V')
         def onReadyForSpeech(self, params):
+            print("STT_DIAG: onReadyForSpeech")
             Clock.schedule_once(
                 lambda dt: self.app.set_status('Слушаю...'), 0)
 
         @java_method('()V')
         def onBeginningOfSpeech(self):
-            pass
+            print("STT_DIAG: onBeginningOfSpeech")
 
         @java_method('(F)V')
         def onRmsChanged(self, rms):
@@ -90,30 +91,45 @@ if platform == 'android':
             pass
 
         @java_method('()V')
-        def onEndOfSpeech(self):
+        def onEndOfSpeech(self):                             # ← CHANGED
+            print("STT_DIAG: onEndOfSpeech")
             Clock.schedule_once(
-                lambda dt: self.app.set_status('Обработка...'), 0)
+                lambda dt: self.app.handle_end_of_speech(), 0)
 
         @java_method('(I)V')
         def onError(self, error):
+            print(f"STT_DIAG: onError code={error}")
             Clock.schedule_once(
                 lambda dt, e=error: self.app.handle_error(e), 0)
 
         @java_method('(Landroid/os/Bundle;)V')
         def onResults(self, results):
-            matches = results.getStringArrayList(
-                SpeechRecognizer.RESULTS_RECOGNITION)
-            txt = matches.get(0) if matches and matches.size() > 0 else ''
-            Clock.schedule_once(
-                lambda dt, t=txt: self.app.handle_results(t), 0)
+            print("STT_DIAG: onResults ENTERED")
+            try:
+                matches = results.getStringArrayList(
+                    SpeechRecognizer.RESULTS_RECOGNITION)
+                txt = str(matches.get(0)) \
+                    if matches and matches.size() > 0 else ''
+                print(f"STT_DIAG: onResults txt='{txt}'")
+                Clock.schedule_once(
+                    lambda dt, t=txt:
+                        self.app.handle_results(t), 0)
+            except Exception as e:
+                print(f"STT_DIAG: onResults EXCEPTION: {e}")
 
         @java_method('(Landroid/os/Bundle;)V')
         def onPartialResults(self, results):
-            matches = results.getStringArrayList(
-                SpeechRecognizer.RESULTS_RECOGNITION)
-            txt = matches.get(0) if matches and matches.size() > 0 else ''
-            Clock.schedule_once(
-                lambda dt, t=txt: self.app.handle_partial(t), 0)
+            try:
+                matches = results.getStringArrayList(
+                    SpeechRecognizer.RESULTS_RECOGNITION)
+                txt = str(matches.get(0)) \
+                    if matches and matches.size() > 0 else ''
+                print(f"STT_DIAG: onPartial txt='{txt}'")
+                Clock.schedule_once(
+                    lambda dt, t=txt:
+                        self.app.handle_partial(t), 0)
+            except Exception as e:
+                print(f"STT_DIAG: onPartial EXCEPTION: {e}")
 
         @java_method('(ILandroid/os/Bundle;)V')
         def onEvent(self, event_type, params):
@@ -133,8 +149,12 @@ class AndroidSSTnotesApp(App):
         self.original_music_volume = -1
         self.current_lang = 'ru-RU'
         self.punctuation_enabled = False
-        self.offline_enabled = True       # переключаемый офлайн
+        self.offline_enabled = True
         self._root = None
+        # ── STT state ──
+        self.last_partial = ''
+        self._just_committed = ''          # ← NEW: защита от дублей
+        self._ev_seq = 0                   # ← диагностика
 
     # ── UI ─────────────────────────────────────────────
     def build(self):
@@ -209,11 +229,12 @@ class AndroidSSTnotesApp(App):
         if platform == 'android':
             def perm_callback(permissions, grants):
                 if all(grants):
-                    Clock.schedule_once(lambda dt: self.init_recognizer(), 0)
+                    Clock.schedule_once(
+                        lambda dt: self.init_recognizer(), 0)
                 else:
                     self.set_status('Нет доступа к микрофону!')
-            
-            request_permissions([Permission.RECORD_AUDIO], perm_callback)
+            request_permissions(
+                [Permission.RECORD_AUDIO], perm_callback)
         return root
 
     # ── Перехват Kivy-settings (F1) ───────────────────
@@ -358,6 +379,7 @@ class AndroidSSTnotesApp(App):
         if platform != 'android':
             return
         try:
+            print("STT_DIAG: init_recognizer STARTED")
             activity = PythonActivity.mActivity
             self.recognizer = \
                 SpeechRecognizer.createSpeechRecognizer(activity)
@@ -365,6 +387,7 @@ class AndroidSSTnotesApp(App):
             self.recognizer.setRecognitionListener(self.listener)
             self.audio_mgr = \
                 activity.getSystemService(Context.AUDIO_SERVICE)
+            print("STT_DIAG: init_recognizer OK")
             Clock.schedule_once(
                 lambda dt: self.set_status('Готов'), 0)
         except Exception as e:
@@ -403,21 +426,21 @@ class AndroidSSTnotesApp(App):
             extras.putInt(
                 'android.speech.extra.ENABLE_FORMATTING', 1)
 
-        # Тайм-ауты тишины (мс) — putInt обязательно, числа > 32767!
         extras.putInt(
-            'android.speech.extras.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS',
-            60000)
-        extras.putInt(
-            'android.speech.extras.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS',
+            'android.speech.extras'
+            '.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS',
             5000)
         extras.putInt(
-            'android.speech.extras.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS',
+            'android.speech.extras'
+            '.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS',
             4000)
 
         intent.putExtras(extras)
+        print(f"STT_DIAG: _make_intent lang={self.current_lang}"
+              f" offline={self.offline_enabled}")
         return intent
 
-    # ── Мьют / анмьют звуков SpeechRecognizer ─────────
+    # ── Мьют / анмьют ─────────────────────────────────
     @run_on_ui_thread
     def _mute_beep(self):
         if not self.audio_mgr:
@@ -449,6 +472,7 @@ class AndroidSSTnotesApp(App):
         if not self.is_listening or not self.recognizer:
             return
         try:
+            print("STT_DIAG: _start_sr calling startListening")
             self.recognizer.startListening(self._make_intent())
         except Exception as e:
             # материализуем строку ДО лямбды
@@ -466,10 +490,18 @@ class AndroidSSTnotesApp(App):
                 pass
 
     # ── Кнопка СТАРТ / СТОП ──────────────────────────
-    def toggle(self, *_):
+    def toggle(self, *_):                                # ← CHANGED
         if self.is_listening:
             self.is_listening = False
             self._stop_sr()
+
+            # ── Сохраняем остаток partial ──            # ← NEW
+            if self.last_partial:
+                self._insert_text(
+                    self.last_partial, source='user_stop')
+                self.last_partial = ''
+                self._just_committed = ''
+
             if platform == 'android':
                 Clock.schedule_once(
                     lambda dt: self._unmute_beep(), 0.5)
@@ -484,6 +516,8 @@ class AndroidSSTnotesApp(App):
                     'STT доступен только на Android')
                 return
             self.is_listening = True
+            self.last_partial = ''                       # ← NEW
+            self._just_committed = ''                    # ← NEW
             self.mic_btn.text = 'СТОП'
             self.mic_btn.background_color = \
                 (0.62, 0.16, 0.16, 1)
@@ -492,51 +526,113 @@ class AndroidSSTnotesApp(App):
             Clock.schedule_once(
                 lambda dt: self._start_sr(), 0.15)
 
-    # ── Обработчики из STTListener ────────────────────
-    def handle_results(self, text):
-        print(f"[DEBUG+++++++++++++] text='{text}', cursor={self.text_area.cursor}, sel_from={self.text_area.selection_from}")
-        if text:
-            py_text = text.strip()
-            sep = ''
-
-            # Надёжный способ получить позицию курсора в Kivy
-            try:
-                idx = self.text_area.selection_from
-                if idx is None:
-                    idx = len(self.text_area.text)
-                if idx > 0 and idx <= len(self.text_area.text):
-                    prev_char = self.text_area.text[idx - 1]
-                    if prev_char not in (' ', '\n', '\t'):
-                        sep = ' '
-            except Exception:
-                # Fallback: просто добавляем пробел
-                sep = ' ' if self.text_area.text else ''
-
-            self.text_area.insert_text(sep + py_text)
-
+    # ── Вставка текста в поле (общий хелпер) ──────    # ← NEW
+    def _insert_text(self, text, source=''):
+        py_text = text.strip()
+        if not py_text:
+            return
+        sep = ''
+        try:
+            idx = self.text_area.selection_from
+            if idx is None:
+                idx = len(self.text_area.text)
+            if idx > 0 and idx <= len(self.text_area.text):
+                prev_char = self.text_area.text[idx - 1]
+                if prev_char not in (' ', '\n', '\t'):
+                    sep = ' '
+        except Exception:
+            sep = ' ' if self.text_area.text else ''
+        self.text_area.insert_text(sep + py_text)
         self.partial_lbl.text = ''
-        if self.is_listening:
-            Clock.schedule_once(lambda dt: self._start_sr(), 0.1)
+        print(f"STT_DIAG: [{self._ev_seq}] INSERTED"
+              f" src={source} '{sep + py_text}'")
 
-    def handle_partial(self, text):
+    # ── Обработчики из STTListener ────────────────────
+
+    def handle_end_of_speech(self):                      # ← NEW
+        """Каждая фраза → сразу в text_area."""
+        self._ev_seq += 1
+        if self.last_partial:
+            text = self.last_partial
+            self._just_committed = text
+            self.last_partial = ''
+            print(f"STT_DIAG: [{self._ev_seq}]"
+                  f" end_of_speech COMMIT '{text}'")
+            self._insert_text(text, source='onEndOfSpeech')
+        else:
+            print(f"STT_DIAG: [{self._ev_seq}]"
+                  f" end_of_speech (empty, skip)")
+
+    def handle_partial(self, text):                      # ← CHANGED
+        self._ev_seq += 1
+        clean = text.strip() if text else ''
         self.partial_lbl.text = f'... {text}' if text else ''
 
-    def handle_error(self, code):
+        # Пропускаем дубль, который приходит сразу
+        # после onEndOfSpeech с тем же текстом
+        if clean and clean == self._just_committed:
+            print(f"STT_DIAG: [{self._ev_seq}]"
+                  f" partial SKIP dup '{clean}'")
+            return
+        self._just_committed = ''
+
+        if clean:
+            self.last_partial = clean
+        print(f"STT_DIAG: [{self._ev_seq}]"
+              f" partial '{clean}'"
+              f" last='{self.last_partial}'")
+
+    def handle_results(self, text):                      # ← CHANGED
+        """Если onResults всё-таки придёт."""
+        self._ev_seq += 1
+        print(f"STT_DIAG: [{self._ev_seq}]"
+              f" handle_results text='{text}'")
+        self.last_partial = ''
+        self._just_committed = ''
+        self.partial_lbl.text = ''
+
+        if text and text.strip():
+            self._insert_text(text.strip(), source='onResults')
+
+        if self.is_listening:
+            Clock.schedule_once(
+                lambda dt: self._start_sr(), 0.1)
+
+    def handle_error(self, code):                        # ← CHANGED
+        self._ev_seq += 1
+        print(f"STT_DIAG: [{self._ev_seq}]"
+              f" handle_error code={code}"
+              f" last='{self.last_partial}'"
+              f" listening={self.is_listening}")
         names = {
             1: 'Сеть',  2: 'Сеть',  3: 'Аудио',
             4: 'Сервер', 5: 'Клиент', 6: 'Тишина',
             7: 'Нет совпадений', 8: 'Занят',
             9: 'Нет разрешения'}
         msg = names.get(code, f'#{code}')
-        if self.is_listening:
-            if code in (6, 7):
-                self.set_status('Слушаю... (тишина)')
+
+        if code in (5, 6, 7):
+            # Сохраняем остаток (если toggle не успел)
+            if self.last_partial:
+                self._insert_text(
+                    self.last_partial,
+                    source=f'err{code}_flush')
+                self.last_partial = ''
+                self._just_committed = ''
+
+            if self.is_listening:
+                self.set_status('Слушаю...')
                 Clock.schedule_once(
                     lambda dt: self._start_sr(), 0.15)
-            else:
-                self.set_status(f'{msg}, перезапуск...')
-                Clock.schedule_once(
-                    lambda dt: self._start_sr(), 1.0)
+        elif self.is_listening:
+            if self.last_partial:
+                self._insert_text(
+                    self.last_partial,
+                    source=f'err{code}_flush')
+                self.last_partial = ''
+            self.set_status(f'{msg}, перезапуск...')
+            Clock.schedule_once(
+                lambda dt: self._start_sr(), 1.0)
         else:
             self.set_status(f'Ошибка: {msg}')
 
@@ -549,9 +645,13 @@ class AndroidSSTnotesApp(App):
         self.partial_lbl.text = ''
 
     # ── Жизненный цикл ───────────────────────────────
-    def on_pause(self):
+    def on_pause(self):                                  # ← CHANGED
         if self.is_listening:
             self._stop_sr()
+            if self.last_partial:                        # ← NEW
+                self._insert_text(
+                    self.last_partial, source='pause')
+                self.last_partial = ''
         self._unmute_beep()
         return True
 
