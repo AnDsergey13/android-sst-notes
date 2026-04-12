@@ -386,8 +386,38 @@ class AndroidSSTnotesApp(App):
         try:
             print("STT_DIAG: init_recognizer STARTED")
             activity = PythonActivity.mActivity
-            self.recognizer = \
-                SpeechRecognizer.createSpeechRecognizer(activity)
+            ComponentName = autoclass('android.content.ComponentName')
+
+            # ── Читаем дефолтный STT из системы ──
+            stt_cmp = None
+            try:
+                Secure = autoclass(
+                    'android.provider.Settings$Secure')
+                cr = activity.getContentResolver()
+                default_stt = Secure.getString(
+                    cr, 'voice_recognition_service')
+                print(f"STT_DIAG: system default STT"
+                    f" = {default_stt}")
+                if default_stt and '/' in default_stt:
+                    pkg, cls = default_stt.split('/', 1)
+                    stt_cmp = ComponentName(pkg, cls)
+                    print(f"STT_DIAG: will bind explicitly"
+                        f" to {pkg}/{cls}")
+            except Exception as e:
+                print(f"STT_DIAG: settings read failed: {e}")
+
+            # ── Создаём recognizer ──
+            if stt_cmp:
+                self.recognizer = \
+                    SpeechRecognizer.createSpeechRecognizer(
+                        activity, stt_cmp)
+            else:
+                self.recognizer = \
+                    SpeechRecognizer.createSpeechRecognizer(
+                        activity)
+                print("STT_DIAG: fallback to default"
+                    " createSpeechRecognizer")
+
             self.listener = STTListener(self)
             self.recognizer.setRecognitionListener(self.listener)
             self.audio_mgr = \
@@ -418,6 +448,8 @@ class AndroidSSTnotesApp(App):
         # Булевы
         extras.putBoolean(
             RecognizerIntent.EXTRA_PARTIAL_RESULTS, True)
+
+        extras.putBoolean('android.speech.extra.MASK_OFFENSIVE_WORDS',False)
 
         if self.offline_enabled:
             extras.putBoolean(
